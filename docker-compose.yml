@@ -1,0 +1,91 @@
+services:
+  store-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: store
+      POSTGRES_USER: store
+      POSTGRES_PASSWORD: store_dev
+    volumes:
+      - store-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U store -d store"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [store-data]
+  analysis-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: analysis
+      POSTGRES_USER: analysis
+      POSTGRES_PASSWORD: analysis_dev
+    volumes:
+      - analysis-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U analysis -d analysis"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [analysis-data]
+  store:
+    build:
+      context: .
+      dockerfile: cmd/store/Dockerfile
+    environment:
+      ADDR: ":8081"
+      DATABASE_URL: postgres://store:store_dev@store-db:5432/store?sslmode=disable
+      ARTIFACT_DIR: /data/artifacts
+    volumes:
+      - artifacts:/data/artifacts
+    depends_on:
+      store-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [services, store-data]
+  analyze:
+    build:
+      context: .
+      dockerfile: cmd/analyze/Dockerfile
+    environment:
+      ADDR: ":8082"
+      DATABASE_URL: postgres://analysis:analysis_dev@analysis-db:5432/analysis?sslmode=disable
+      STORE_URL: http://store:8081
+    depends_on:
+      analysis-db:
+        condition: service_healthy
+      store:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [services, analysis-data]
+  gateway:
+    build:
+      context: .
+      dockerfile: cmd/gateway/Dockerfile
+    environment:
+      ADDR: ":8080"
+      STORE_URL: http://store:8081
+      ANALYSIS_URL: http://analyze:8082
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      store:
+        condition: service_healthy
+      analyze:
+        condition: service_healthy
+    networks: [services]
+networks:
+  services:
+  store-data:
+  analysis-data:
+volumes:
+  store-db-data:
+  analysis-db-data:
+  artifacts:
